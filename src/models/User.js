@@ -2,10 +2,12 @@ const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 
 const userSchema = new mongoose.Schema({
-  name: {
+  username: {
     type: String,
-    required: [true, 'Vui lòng nhập tên'],
-    trim: true
+    required: [true, 'Vui lòng nhập tên đăng nhập'],
+    unique: true,
+    trim: true,
+    minlength: 3
   },
   email: {
     type: String,
@@ -20,41 +22,55 @@ const userSchema = new mongoose.Schema({
     minlength: 6,
     select: false
   },
+  fullName: {
+    type: String,
+    default: ''
+  },
+  avatar: {
+    type: String,
+    default: ''
+  },
   phone: {
     type: String,
     default: ''
   },
   address: {
-    street: { type: String, default: '' },
-    city: { type: String, default: '' },
-    district: { type: String, default: '' },
-    ward: { type: String, default: '' }
+    type: String,
+    default: ''
+  },
+  country: {
+    type: String,
+    default: 'Vietnam'
   },
   role: {
     type: String,
-    enum: ['user', 'admin'],
+    enum: ['user', 'admin', 'wholesaler'],
     default: 'user'
+  },
+  accountStatus: {
+    type: String,
+    enum: ['active', 'banned'],
+    default: 'active'
+  },
+  orderCount: {
+    type: Number,
+    default: 0,
+    min: 0
+  },
+  
+  lastLogin: {
+    type: Date,
+    default: null
   },
   balance: {
     type: Number,
     default: 0,
     min: 0
   },
-  cart: [{
-    product: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'Product'
-    },
-    quantity: {
-      type: Number,
-      default: 1,
-      min: 1
-    }
-  }],
-  isActive: {
+  verified: {
     type: Boolean,
-    default: true
-  }
+    default: false
+  },
 }, {
   timestamps: true
 });

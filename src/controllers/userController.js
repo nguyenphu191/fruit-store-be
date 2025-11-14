@@ -1,28 +1,33 @@
 const User = require('../models/User');
 const Product = require('../models/Product');
+const bcrypt = require('bcryptjs');
 
 // @desc    Cập nhật thông tin cá nhân
 // @route   PUT /api/users/profile
 // @access  Private
 exports.updateProfile = async (req, res) => {
   try {
-    const { name, phone, address } = req.body;
-    
-    const user = await User.findById(req.user._id);
-    
-    if (name) user.name = name;
-    if (phone) user.phone = phone;
-    if (address) user.address = address;
+    const { fullName, phone, address, country, avatar } = req.body;
 
-    await user.save();
+    const user = await User.findByIdAndUpdate(
+      req.user.id,
+      {
+        fullName: fullName || undefined,
+        phone: phone || undefined,
+        address: address || undefined,
+        country: country || undefined,
+        avatar: avatar || undefined
+      },
+      { new: true, runValidators: true }
+    );
 
     res.json({
       success: true,
-      message: 'Cập nhật thông tin thành công',
+      message: 'Cập nhật thông tin cá nhân thành công',
       data: user
     });
   } catch (error) {
-    res.status(500).json({
+    res.status(400).json({
       success: false,
       message: 'Lỗi cập nhật thông tin',
       error: error.message
@@ -35,7 +40,7 @@ exports.updateProfile = async (req, res) => {
 // @access  Private
 exports.deposit = async (req, res) => {
   try {
-    const { amount } = req.body;
+    const { amount, paymentMethod } = req.body;
 
     if (!amount || amount <= 0) {
       return res.status(400).json({
@@ -44,15 +49,26 @@ exports.deposit = async (req, res) => {
       });
     }
 
-    const user = await User.findById(req.user._id);
-    user.balance += amount;
-    await user.save();
+    if (!['bank_transfer', 'card', 'wallet'].includes(paymentMethod)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Phương thức thanh toán không hợp lệ'
+      });
+    }
+
+    const user = await User.findByIdAndUpdate(
+      req.user.id,
+      { $inc: { balance: amount } },
+      { new: true }
+    );
 
     res.json({
       success: true,
-      message: `Nạp tiền thành công ${amount.toLocaleString('vi-VN')} VNĐ`,
+      message: `Nạp tiền thành công. Số dư hiện tại: ${user.balance}`,
       data: {
-        balance: user.balance
+        balance: user.balance,
+        depositAmount: amount,
+        paymentMethod
       }
     });
   } catch (error) {
@@ -64,171 +80,200 @@ exports.deposit = async (req, res) => {
   }
 };
 
-// @desc    Thêm sản phẩm vào giỏ hàng
-// @route   POST /api/users/cart
-// @access  Private
-exports.addToCart = async (req, res) => {
-  try {
-    const { productId, quantity } = req.body;
 
-    const product = await Product.findById(productId);
-    if (!product) {
+// @desc    Lấy danh sách tất cả người dùng (Admin only)
+// @route   GET /api/users
+// @access  Private/Admin
+exports.getAllUsers = async (req, res) => {
+  try {
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 10;
+    const skip = (page - 1) * limit;
+
+    // Build filter query
+    let query = {};
+
+    if (req.query.search) {
+      query.$or = [
+        { username: { $regex: req.query.search, $options: 'i' } },
+        { email: { $regex: req.query.search, $options: 'i' } },
+        { fullName: { $regex: req.query.search, $options: 'i' } }
+      ];
+    }
+
+    if (req.query.role) {
+      query.role = req.query.role;
+    }
+
+    if (req.query.status) {
+      query.accountStatus = req.query.status;
+    }
+
+    const users = await User.find(query)
+      .select('-password')
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .skip(skip);
+
+    const total = await User.countDocuments(query);
+
+    res.json({
+      success: true,
+      data: users,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit)
+      }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Lỗi lấy danh sách người dùng',
+      error: error.message
+    });
+  }
+};
+
+// @desc    Lấy chi tiết một người dùng (Admin only)
+// @route   GET /api/users/:id
+// @access  Private/Admin
+exports.getUserById = async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id).select('-password');
+
+    if (!user) {
       return res.status(404).json({
         success: false,
-        message: 'Không tìm thấy sản phẩm'
+        message: 'Người dùng không tồn tại'
       });
     }
-
-    if (product.stock < quantity) {
-      return res.status(400).json({
-        success: false,
-        message: 'Số lượng sản phẩm không đủ'
-      });
-    }
-
-    const user = await User.findById(req.user._id);
-    
-    // Kiểm tra sản phẩm đã có trong giỏ hàng chưa
-    const cartItemIndex = user.cart.findIndex(
-      item => item.product.toString() === productId
-    );
-
-    if (cartItemIndex > -1) {
-      // Cập nhật số lượng nếu đã có
-      user.cart[cartItemIndex].quantity += quantity;
-    } else {
-      // Thêm mới nếu chưa có
-      user.cart.push({ product: productId, quantity });
-    }
-
-    await user.save();
-    await user.populate('cart.product');
 
     res.json({
       success: true,
-      message: 'Thêm vào giỏ hàng thành công',
-      data: user.cart
+      data: user
     });
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: 'Lỗi thêm vào giỏ hàng',
+      message: 'Lỗi lấy thông tin người dùng',
       error: error.message
     });
   }
 };
 
-// @desc    Xem giỏ hàng
-// @route   GET /api/users/cart
-// @access  Private
-exports.getCart = async (req, res) => {
+// @desc    Xóa người dùng (Admin only)
+// @route   DELETE /api/users/:id
+// @access  Private/Admin
+exports.deleteUser = async (req, res) => {
   try {
-    const user = await User.findById(req.user._id).populate('cart.product');
-    
-    res.json({
-      success: true,
-      data: user.cart
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Lỗi lấy giỏ hàng',
-      error: error.message
-    });
-  }
-};
+    const user = await User.findByIdAndDelete(req.params.id);
 
-// @desc    Cập nhật số lượng sản phẩm trong giỏ
-// @route   PUT /api/users/cart/:productId
-// @access  Private
-exports.updateCartItem = async (req, res) => {
-  try {
-    const { quantity } = req.body;
-    const { productId } = req.params;
-
-    if (quantity <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Số lượng phải lớn hơn 0'
-      });
-    }
-
-    const user = await User.findById(req.user._id);
-    const cartItemIndex = user.cart.findIndex(
-      item => item.product.toString() === productId
-    );
-
-    if (cartItemIndex === -1) {
+    if (!user) {
       return res.status(404).json({
         success: false,
-        message: 'Không tìm thấy sản phẩm trong giỏ hàng'
+        message: 'Người dùng không tồn tại'
       });
     }
 
-    user.cart[cartItemIndex].quantity = quantity;
-    await user.save();
-    await user.populate('cart.product');
-
     res.json({
       success: true,
-      message: 'Cập nhật giỏ hàng thành công',
-      data: user.cart
+      message: 'Xóa người dùng thành công',
+      data: user
     });
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: 'Lỗi cập nhật giỏ hàng',
+      message: 'Lỗi xóa người dùng',
       error: error.message
     });
   }
 };
 
-// @desc    Xóa sản phẩm khỏi giỏ hàng
-// @route   DELETE /api/users/cart/:productId
-// @access  Private
-exports.removeFromCart = async (req, res) => {
+// @desc    Cập nhật vai trò người dùng (Admin only)
+// @route   PUT /api/users/:id/role
+// @access  Private/Admin
+exports.updateUserRole = async (req, res) => {
   try {
-    const { productId } = req.params;
+    const { role } = req.body;
 
-    const user = await User.findById(req.user._id);
-    user.cart = user.cart.filter(
-      item => item.product.toString() !== productId
-    );
+    const validRoles = ['user', 'admin', 'wholesaler'];
+    if (!validRoles.includes(role)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Vai trò không hợp lệ. Các vai trò hợp lệ: user, admin, wholesaler'
+      });
+    }
 
-    await user.save();
-    await user.populate('cart.product');
+    const user = await User.findByIdAndUpdate(
+      req.params.id,
+      { role },
+      { new: true, runValidators: true }
+    ).select('-password');
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'Người dùng không tồn tại'
+      });
+    }
 
     res.json({
       success: true,
-      message: 'Xóa sản phẩm khỏi giỏ hàng thành công',
-      data: user.cart
+      message: `Cập nhật vai trò thành ${role} thành công`,
+      data: user
     });
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: 'Lỗi xóa sản phẩm khỏi giỏ hàng',
+      message: 'Lỗi cập nhật vai trò',
       error: error.message
     });
   }
 };
 
-// @desc    Xóa toàn bộ giỏ hàng
-// @route   DELETE /api/users/cart
-// @access  Private
-exports.clearCart = async (req, res) => {
+// @desc    Cập nhật trạng thái tài khoản (Admin only)
+// @route   PUT /api/users/:id/status
+// @access  Private/Admin
+exports.updateUserStatus = async (req, res) => {
   try {
-    const user = await User.findById(req.user._id);
-    user.cart = [];
-    await user.save();
+    const { accountStatus, reason } = req.body;
+
+    const validStatuses = ['active', 'banned'];
+    if (!validStatuses.includes(accountStatus)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Trạng thái không hợp lệ. Các trạng thái hợp lệ: active, banned'
+      });
+    }
+
+    const user = await User.findByIdAndUpdate(
+      req.params.id,
+      { accountStatus },
+      { new: true, runValidators: true }
+    ).select('-password');
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'Người dùng không tồn tại'
+      });
+    }
+
+    const message = accountStatus === 'banned' 
+      ? `Khóa tài khoản thành công. Lý do: ${reason || 'Không có'}` 
+      : 'Kích hoạt tài khoản thành công';
 
     res.json({
       success: true,
-      message: 'Xóa giỏ hàng thành công'
+      message,
+      data: user
     });
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: 'Lỗi xóa giỏ hàng',
+      message: 'Lỗi cập nhật trạng thái tài khoản',
       error: error.message
     });
   }

@@ -6,6 +6,13 @@ const productSchema = new mongoose.Schema({
     required: [true, 'Vui lòng nhập tên sản phẩm'],
     trim: true
   },
+  slug: {
+    type: String,
+    required: [true, 'Vui lòng nhập slug'],
+    unique: true,
+    lowercase: true,
+    trim: true
+  },
   description: {
     type: String,
     required: [true, 'Vui lòng nhập mô tả sản phẩm']
@@ -15,25 +22,33 @@ const productSchema = new mongoose.Schema({
     required: [true, 'Vui lòng nhập giá sản phẩm'],
     min: 0
   },
+  discount: {
+    type: Number,
+    default: 0,
+    min: 0
+  },
   category: {
     type: String,
-    required: [true, 'Vui lòng chọn danh mục'],
-    enum: ['trai-cay', 'nuoc-ep', 'sinh-to', 'khac']
+    required: [true, 'Vui lòng chọn danh mục']
   },
-  image: {
+  images: [{
     type: String,
-    default: 'default-product.jpg'
-  },
-  stock: {
+    default: null
+  }],
+  units: [{
+    type: String,
+    default: 'kg'
+  }],
+  inventory: {
     type: Number,
-    required: [true, 'Vui lòng nhập số lượng'],
+    required: [true, 'Vui lòng nhập số lượng tồn kho'],
     min: 0,
     default: 0
   },
-  unit: {
-    type: String,
-    default: 'kg',
-    enum: ['kg', 'gram', 'ly', 'chai', 'hop']
+  sold: {
+    type: Number,
+    default: 0,
+    min: 0
   },
   isFeatured: {
     type: Boolean,
@@ -43,24 +58,34 @@ const productSchema = new mongoose.Schema({
     type: Boolean,
     default: true
   },
-  discount: {
+  rating: {
     type: Number,
     default: 0,
     min: 0,
-    max: 100
+    max: 5
   },
-  sold: {
+  ratingCount: {
     type: Number,
     default: 0,
     min: 0
   }
 }, {
-  timestamps: true
+  timestamps: true,
+  suppressReservedKeysWarning: true
 });
+
+// Index cho tìm kiếm
+productSchema.index({ name: 'text', description: 'text' });
+productSchema.index({ category: 1 });
+productSchema.index({ categoryId: 1 });
+productSchema.index({ price: 1 });
 
 // Virtual field cho giá sau khi giảm
 productSchema.virtual('finalPrice').get(function() {
-  return this.price - (this.price * this.discount / 100);
+  if (this.oldPrice) {
+    return this.price;
+  }
+  return this.price;
 });
 
 // Đảm bảo virtuals được include khi convert sang JSON

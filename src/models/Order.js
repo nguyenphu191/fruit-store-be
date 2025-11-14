@@ -1,65 +1,91 @@
 const mongoose = require('mongoose');
 
 const orderSchema = new mongoose.Schema({
-  user: {
+  userId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
     required: true
   },
-  orderItems: [{
-    product: {
+  items: [{
+    productId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'Product',
-      required: true
+      ref: 'Product'
     },
-    name: { type: String, required: true },
-    quantity: { type: Number, required: true, min: 1 },
-    price: { type: Number, required: true, min: 0 },
-    image: { type: String }
+    name: String,
+    price: Number,
+    quantity: {
+      type: Number,
+      min: 1
+    },
+    unit: String
   }],
-  shippingAddress: {
-    street: { type: String, required: true },
-    ward: { type: String, required: true },
-    district: { type: String, required: true },
-    city: { type: String, required: true },
-    phone: { type: String, required: true }
+  total: {
+    type: Number,
+    required: true,
+    min: 0
+  },
+  status: {
+    type: String,
+    enum: ['pending', 'processing', 'shipping', 'delivered', 'cancelled'],
+    default: 'pending'
+  },
+  isWholesale: {
+    type: Boolean,
+    default: false
   },
   paymentMethod: {
     type: String,
-    required: true,
-    enum: ['balance', 'cod'],
+    enum: ['cod', 'bank', 'ewallet'],
     default: 'cod'
   },
   paymentStatus: {
     type: String,
-    enum: ['chua-thanh-toan', 'da-thanh-toan'],
-    default: 'chua-thanh-toan'
+    enum: ['unpaid', 'paid', 'failed'],
+    default: 'unpaid'
   },
-  orderStatus: {
-    type: String,
-    enum: ['cho-xac-nhan', 'da-xac-nhan', 'dang-giao', 'da-giao', 'da-huy'],
-    default: 'cho-xac-nhan'
+  shippingAddress: {
+    fullName: String,
+    phoneNumber: String,
+    address: String,
+    ward: String,
+    district: String,
+    city: String
   },
-  totalPrice: {
-    type: Number,
-    required: true,
-    min: 0
-  },
-  shippingFee: {
-    type: Number,
-    default: 0,
-    min: 0
-  },
-  note: {
+  timeline: [{
+    status: String,
+    timestamp: {
+      type: Date,
+      default: Date.now
+    },
+    note: String
+  }],
+  notes: {
     type: String,
     default: ''
   },
-  paidAt: Date,
-  deliveredAt: Date,
-  cancelledAt: Date,
-  cancelReason: String
+  trackingNumber: {
+    type: String,
+    default: ''
+  },
+  estimatedDelivery: {
+    type: Date,
+    default: null
+  },
+  createdAt: {
+    type: Date,
+    default: Date.now
+  },
+  updatedAt: {
+    type: Date,
+    default: Date.now
+  }
 }, {
   timestamps: true
 });
+
+// Index
+orderSchema.index({ userId: 1, createdAt: -1 });
+orderSchema.index({ status: 1 });
+orderSchema.index({ createdAt: -1 });
 
 module.exports = mongoose.model('Order', orderSchema);

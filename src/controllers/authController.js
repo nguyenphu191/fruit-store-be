@@ -13,9 +13,9 @@ const generateToken = (id) => {
 // @access  Public
 exports.register = async (req, res) => {
   try {
-    const { name, email, password, phone } = req.body;
+    const { username, email, password} = req.body;
 
-    // Kiểm tra email đã tồn tại
+    // Kiểm tra email hoặc username đã tồn tại
     const userExists = await User.findOne({ email });
     if (userExists) {
       return res.status(400).json({
@@ -23,13 +23,20 @@ exports.register = async (req, res) => {
         message: 'Email đã được sử dụng'
       });
     }
+    const nameExists = await User.findOne({ username});
+    if (nameExists) {
+      return res.status(400).json({ 
+        success: false,
+        message: 'Tên người dùng đã được sử dụng'
+      });
+    }
+    
 
     // Tạo user mới
     const user = await User.create({
-      name,
       email,
+      username,
       password,
-      phone
     });
 
     const token = generateToken(user._id);
@@ -38,11 +45,7 @@ exports.register = async (req, res) => {
       success: true,
       message: 'Đăng ký thành công',
       data: {
-        _id: user._id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        role: user.role,
+        user,
         token
       }
     });
@@ -81,7 +84,7 @@ exports.login = async (req, res) => {
     }
 
     // Kiểm tra tài khoản có bị khóa không
-    if (!user.isActive) {
+    if (!user.accountStatus) {
       return res.status(401).json({
         success: false,
         message: 'Tài khoản của bạn đã bị khóa'
@@ -103,13 +106,8 @@ exports.login = async (req, res) => {
       success: true,
       message: 'Đăng nhập thành công',
       data: {
-        _id: user._id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        role: user.role,
-        balance: user.balance,
-        token
+        token,
+        user: user
       }
     });
   } catch (error) {

@@ -16,8 +16,15 @@ exports.getAllProducts = async (req, res) => {
       query.category = req.query.category;
     }
 
+    if (req.query.categoryId) {
+      query.categoryId = parseInt(req.query.categoryId);
+    }
+
     if (req.query.search) {
-      query.name = { $regex: req.query.search, $options: 'i' };
+      query.$or = [
+        { name: { $regex: req.query.search, $options: 'i' } },
+        { description: { $regex: req.query.search, $options: 'i' } }
+      ];
     }
 
     // Lấy sản phẩm với phân trang
@@ -42,6 +49,33 @@ exports.getAllProducts = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Lỗi lấy danh sách sản phẩm',
+      error: error.message
+    });
+  }
+};
+
+// @desc    Lấy sản phẩm theo slug
+// @route   GET /api/products/slug/:slug
+// @access  Public
+exports.getProductBySlug = async (req, res) => {
+  try {
+    const product = await Product.findOne({ slug: req.params.slug, isActive: true });
+
+    if (!product) {
+      return res.status(404).json({
+        success: false,
+        message: 'Không tìm thấy sản phẩm'
+      });
+    }
+
+    res.json({
+      success: true,
+      data: product
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Lỗi lấy thông tin sản phẩm',
       error: error.message
     });
   }
@@ -94,6 +128,110 @@ exports.getProductById = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Lỗi lấy thông tin sản phẩm',
+      error: error.message
+    });
+  }
+};
+
+// @desc    Tạo sản phẩm mới (Admin)
+// @route   POST /api/products
+// @access  Private (Admin)
+exports.createProduct = async (req, res) => {
+  try {
+    const { name, slug, description, price, category, units, inventory, images } = req.body;
+
+    // Kiểm tra slug đã tồn tại
+    const existingProduct = await Product.findOne({ slug });
+    if (existingProduct) {
+      return res.status(400).json({
+        success: false,
+        message: 'Slug sản phẩm đã tồn tại'
+      });
+    }
+
+    const product = new Product({
+      name,
+      slug,
+      description,
+      price,
+      category,
+      units: units || ['kg'],
+      inventory,
+      images: images || []
+    });
+
+    await product.save();
+
+    res.status(201).json({
+      success: true,
+      message: 'Tạo sản phẩm thành công',
+      data: product
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Lỗi tạo sản phẩm',
+      error: error.message
+    });
+  }
+};
+
+// @desc    Cập nhật sản phẩm (Admin)
+// @route   PUT /api/products/:id
+// @access  Private (Admin)
+exports.updateProduct = async (req, res) => {
+  try {
+    let product = await Product.findById(req.params.id);
+
+    if (!product) {
+      return res.status(404).json({
+        success: false,
+        message: 'Không tìm thấy sản phẩm'
+      });
+    }
+
+    // Cập nhật các trường
+    const updateData = req.body;
+    Object.assign(product, updateData);
+
+    await product.save();
+
+    res.json({
+      success: true,
+      message: 'Cập nhật sản phẩm thành công',
+      data: product
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Lỗi cập nhật sản phẩm',
+      error: error.message
+    });
+  }
+};
+
+// @desc    Xóa sản phẩm (Admin)
+// @route   DELETE /api/products/:id
+// @access  Private (Admin)
+exports.deleteProduct = async (req, res) => {
+  try {
+    const product = await Product.findByIdAndDelete(req.params.id);
+
+    if (!product) {
+      return res.status(404).json({
+        success: false,
+        message: 'Không tìm thấy sản phẩm'
+      });
+    }
+
+    res.json({
+      success: true,
+      message: 'Xóa sản phẩm thành công'
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Lỗi xóa sản phẩm',
       error: error.message
     });
   }

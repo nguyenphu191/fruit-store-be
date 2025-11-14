@@ -1,123 +1,40 @@
 const Order = require('../models/Order');
 const User = require('../models/User');
 const Product = require('../models/Product');
+const CartItem = require('../models/CartItem');
 
-// @desc    Tạo đơn hàng mới
-// @route   POST /api/orders
+// @desc    Lấy tất cả đơn hàng của user
+// @route   GET /api/orders
 // @access  Private
-exports.createOrder = async (req, res) => {
+exports.getUserOrders = async (req, res) => {
   try {
-    const { orderItems, shippingAddress, paymentMethod, note } = req.body;
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 10;
+    const skip = (page - 1) * limit;
 
-    if (!orderItems || orderItems.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Giỏ hàng trống'
-      });
+    const query = { userId: req.user.id };
+
+    if (req.query.status) {
+      query.status = req.query.status;
     }
 
-    // Tính tổng tiền và kiểm tra tồn kho
-    let totalPrice = 0;
-    const processedItems = [];
+    const orders = await Order.find(query)
+      .populate('items.productId')
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .skip(skip);
 
-    for (let item of orderItems) {
-      const product = await Product.findById(item.product);
-      
-      if (!product) {
-        return res.status(404).json({
-          success: false,
-          message: `Không tìm thấy sản phẩm ${item.name}`
-        });
-      }
-
-      if (product.stock < item.quantity) {
-        return res.status(400).json({
-          success: false,
-          message: `Sản phẩm ${product.name} không đủ số lượng`
-        });
-      }
-
-      const finalPrice = product.price - (product.price * product.discount / 100);
-      totalPrice += finalPrice * item.quantity;
-
-      processedItems.push({
-        product: product._id,
-        name: product.name,
-        quantity: item.quantity,
-        price: finalPrice,
-        image: product.image
-      });
-    }
-
-    // Tính phí ship (có thể custom logic)
-    const shippingFee = totalPrice > 200000 ? 0 : 30000;
-    totalPrice += shippingFee;
-
-    // Nếu thanh toán bằng số dư
-    if (paymentMethod === 'balance') {
-      const user = await User.findById(req.user._id);
-      
-      if (user.balance < totalPrice) {
-        return res.status(400).json({
-          success: false,
-          message: 'Số dư không đủ để thanh toán'
-        });
-      }
-
-      // Trừ tiền và cập nhật trạng thái thanh toán
-      user.balance -= totalPrice;
-      await user.save();
-    }
-
-    // Tạo đơn hàng
-    const order = await Order.create({
-      user: req.user._id,
-      orderItems: processedItems,
-      shippingAddress,
-      paymentMethod,
-      paymentStatus: paymentMethod === 'balance' ? 'da-thanh-toan' : 'chua-thanh-toan',
-      totalPrice,
-      shippingFee,
-      note,
-      paidAt: paymentMethod === 'balance' ? Date.now() : undefined
-    });
-
-    // Cập nhật tồn kho và số lượng đã bán
-    for (let item of processedItems) {
-      await Product.findByIdAndUpdate(item.product, {
-        $inc: { stock: -item.quantity, sold: item.quantity }
-      });
-    }
-
-    // Xóa giỏ hàng
-    await User.findByIdAndUpdate(req.user._id, { cart: [] });
-
-    res.status(201).json({
-      success: true,
-      message: 'Đặt hàng thành công',
-      data: order
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Lỗi tạo đơn hàng',
-      error: error.message
-    });
-  }
-};
-
-// @desc    Lấy đơn hàng của user
-// @route   GET /api/orders/myorders
-// @access  Private
-exports.getMyOrders = async (req, res) => {
-  try {
-    const orders = await Order.find({ user: req.user._id })
-      .populate('orderItems.product')
-      .sort({ createdAt: -1 });
+    const total = await Order.countDocuments(query);
 
     res.json({
       success: true,
-      data: orders
+      data: orders,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit)
+      }
     });
   } catch (error) {
     res.status(500).json({
@@ -134,8 +51,7 @@ exports.getMyOrders = async (req, res) => {
 exports.getOrderById = async (req, res) => {
   try {
     const order = await Order.findById(req.params.id)
-      .populate('user', 'name email phone')
-      .populate('orderItems.product');
+      .populate('items.productId');
 
     if (!order) {
       return res.status(404).json({
@@ -144,11 +60,11 @@ exports.getOrderById = async (req, res) => {
       });
     }
 
-    // Chỉ cho phép user xem đơn hàng của mình hoặc admin
-    if (order.user._id.toString() !== req.user._id.toString() && req.user.role !== 'admin') {
+    // Kiểm tra quyền (user là người tạo hoặc admin)
+    if (order.userId.toString() !== req.user.id && req.user.role !== 'admin') {
       return res.status(403).json({
         success: false,
-        message: 'Bạn không có quyền xem đơn hàng này'
+        message: 'Không có quyền xem đơn hàng này'
       });
     }
 
@@ -160,6 +76,211 @@ exports.getOrderById = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Lỗi lấy thông tin đơn hàng',
+      error: error.message
+    });
+  }
+};
+
+// @desc    Tạo đơn hàng mới
+// @route   POST /api/orders
+// @access  Private
+exports.createOrder = async (req, res) => {
+  try {
+    const { items, useCart, shippingAddress, paymentMethod, isWholesale, notes } = req.body;
+
+    if (!shippingAddress) {
+      return res.status(400).json({
+        success: false,
+        message: 'Địa chỉ giao hàng là bắt buộc'
+      });
+    }
+
+    let orderItems = [];
+    let total = 0;
+
+    // Lấy items từ giỏ hàng nếu useCart = true
+    if (useCart) {
+      const cartItems = await CartItem.find({ userId: req.user.id })
+        .populate('productId');
+
+      if (cartItems.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Giỏ hàng trống'
+        });
+      }
+
+      // Validate tồn kho và tính tổng
+      for (const cartItem of cartItems) {
+        const product = cartItem.productId;
+
+        if (!product) {
+          return res.status(404).json({
+            success: false,
+            message: 'Sản phẩm không tồn tại'
+          });
+        }
+
+        if (product.inventory < cartItem.quantity) {
+          return res.status(400).json({
+            success: false,
+            message: `Sản phẩm "${product.name}" không có đủ tồn kho (chỉ còn ${product.inventory})`
+          });
+        }
+
+        const itemTotal = product.price * cartItem.quantity;
+        total += itemTotal;
+
+        orderItems.push({
+          productId: product._id,
+          name: product.name,
+          price: product.price,
+          quantity: cartItem.quantity,
+          unit: cartItem.unit || (product.units && product.units[0]) || 'kg'
+        });
+      }
+    } else {
+      // Lấy items từ request body
+      if (!items || items.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Đơn hàng phải có ít nhất 1 sản phẩm'
+        });
+      }
+
+      // Tính tổng tiền
+      for (const item of items) {
+        const product = await Product.findById(item.productId);
+        if (!product) {
+          return res.status(404).json({
+            success: false,
+            message: `Sản phẩm ${item.productId} không tồn tại`
+          });
+        }
+
+        // Kiểm tra tồn kho
+        if (product.inventory < item.quantity) {
+          return res.status(400).json({
+            success: false,
+            message: `Sản phẩm "${product.name}" không có đủ tồn kho (chỉ còn ${product.inventory})`
+          });
+        }
+
+        const itemTotal = product.price * item.quantity;
+        total += itemTotal;
+
+        orderItems.push({
+          productId: product._id,
+          name: product.name,
+          price: product.price,
+          quantity: item.quantity,
+          unit: item.unit || (product.units && product.units[0]) || 'kg'
+        });
+      }
+    }
+
+    const paymentStatus = paymentMethod === 'cod' ? 'unpaid' : 'unpaid';
+
+    const order = new Order({
+      userId: req.user.id,
+      items: orderItems,
+      total,
+      shippingAddress,
+      paymentMethod,
+      paymentStatus,
+      isWholesale: isWholesale || false,
+      notes,
+      timeline: [{
+        status: 'pending',
+        timestamp: new Date(),
+        note: 'Đơn hàng vừa được tạo'
+      }]
+    });
+
+    await order.save();
+
+    // Cập nhật tồn kho
+    for (const item of orderItems) {
+      await Product.findByIdAndUpdate(item.productId, {
+        $inc: { inventory: -item.quantity, sold: item.quantity }
+      });
+    }
+
+    // Xóa giỏ hàng nếu sử dụng
+    if (useCart) {
+      await CartItem.deleteMany({ userId: req.user.id });
+    }
+
+    // Cập nhật order count của user
+    await User.findByIdAndUpdate(req.user.id, { 
+      $inc: { orderCount: 1 } 
+    });
+
+    res.status(201).json({
+      success: true,
+      message: 'Tạo đơn hàng thành công',
+      data: order
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Lỗi tạo đơn hàng',
+      error: error.message
+    });
+  }
+};
+
+// @desc    Cập nhật trạng thái đơn hàng
+// @route   PUT /api/orders/:id/status
+// @access  Private/Admin
+exports.updateOrderStatus = async (req, res) => {
+  try {
+    const { status, note } = req.body;
+
+    // Các status hợp lệ
+    const validStatuses = ['pending', 'processing', 'shipping', 'delivered', 'cancelled'];
+    if (!validStatuses.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Trạng thái không hợp lệ'
+      });
+    }
+
+    const order = await Order.findById(req.params.id);
+
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        message: 'Không tìm thấy đơn hàng'
+      });
+    }
+
+    // Chỉ admin mới được phép cập nhật trạng thái
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Chỉ quản trị viên mới có thể cập nhật trạng thái đơn hàng'
+      });
+    }
+
+    order.status = status;
+    order.timeline.push({
+      status,
+      timestamp: new Date(),
+      note: note || `Cập nhật trạng thái thành ${status}`
+    });
+
+    await order.save();
+
+    res.json({
+      success: true,
+      message: 'Cập nhật trạng thái đơn hàng thành công',
+      data: order
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Lỗi cập nhật trạng thái đơn hàng',
       error: error.message
     });
   }
@@ -179,39 +300,35 @@ exports.cancelOrder = async (req, res) => {
       });
     }
 
-    // Chỉ cho phép user hủy đơn hàng của mình
-    if (order.user.toString() !== req.user._id.toString()) {
+    // Chỉ user tạo đơn hoặc admin mới được hủy
+    if (order.userId.toString() !== req.user.id && req.user.role !== 'admin') {
       return res.status(403).json({
         success: false,
         message: 'Bạn không có quyền hủy đơn hàng này'
       });
     }
 
-    // Chỉ có thể hủy đơn chưa xác nhận
-    if (order.orderStatus !== 'cho-xac-nhan') {
+    // Chỉ có thể hủy đơn chưa giao
+    if (['delivered', 'cancelled'].includes(order.status)) {
       return res.status(400).json({
         success: false,
-        message: 'Không thể hủy đơn hàng đã được xác nhận'
-      });
-    }
-
-    order.orderStatus = 'da-huy';
-    order.cancelledAt = Date.now();
-    order.cancelReason = req.body.reason || 'Người dùng hủy đơn';
-
-    // Hoàn tiền nếu đã thanh toán
-    if (order.paymentStatus === 'da-thanh-toan') {
-      await User.findByIdAndUpdate(req.user._id, {
-        $inc: { balance: order.totalPrice }
+        message: 'Không thể hủy đơn hàng đã hoàn tất'
       });
     }
 
     // Hoàn lại tồn kho
-    for (let item of order.orderItems) {
-      await Product.findByIdAndUpdate(item.product, {
-        $inc: { stock: item.quantity, sold: -item.quantity }
+    for (const item of order.items) {
+      await Product.findByIdAndUpdate(item.productId, {
+        $inc: { inventory: item.quantity, sold: -item.quantity }
       });
     }
+
+    order.status = 'cancelled';
+    order.timeline.push({
+      status: 'cancelled',
+      timestamp: new Date(),
+      note: req.body.reason || 'Người dùng hủy đơn'
+    });
 
     await order.save();
 
@@ -224,6 +341,55 @@ exports.cancelOrder = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Lỗi hủy đơn hàng',
+      error: error.message
+    });
+  }
+};
+
+// @desc    Lấy tất cả đơn hàng (admin)
+// @route   GET /api/orders/admin/all
+// @access  Private/Admin
+exports.getAllOrders = async (req, res) => {
+  try {
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 10;
+    const skip = (page - 1) * limit;
+
+    // Chỉ admin mới được phép
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Chỉ quản trị viên mới có thể xem tất cả đơn hàng'
+      });
+    }
+
+    const query = {};
+    if (req.query.status) {
+      query.status = req.query.status;
+    }
+
+    const orders = await Order.find(query)
+      .populate('items.productId')
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .skip(skip);
+
+    const total = await Order.countDocuments(query);
+
+    res.json({
+      success: true,
+      data: orders,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit)
+      }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Lỗi lấy danh sách đơn hàng',
       error: error.message
     });
   }
